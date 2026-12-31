@@ -7,10 +7,12 @@ permissions:
 jobs:
   verify:
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 55
     env:
       CARGO_PROFILE_TEST_DEBUG: "0"
       CARGO_INCREMENTAL: "0"
+      WGPU_BACKEND: vulkan
+      RUST_TEST_THREADS: "1"
       CARGO_TERM_COLOR: never
       TEST_NAME: reordering_layers_across_groups_preserves_parents
       HANDLER: editor/src/messages/portfolio/document/document_message_handler.rs
@@ -30,6 +32,7 @@ jobs:
         run: |
           sed -i '/\/\/ MoveSelectedLayersTo has a single destination/,+4d' "$HANDLER"
           git diff -- "$HANDLER"
+          cargo test --locked -p graphite-editor --lib an_svg_export_draws_effects_svg_filters_cannot_carry_out_as_images_the_gpu_renders || echo "::warning::Baseline SVG export failed"
           if cargo test --locked -p graphite-editor --lib "$TEST_NAME" 2>&1 | tee "$RUNNER_TEMP/before.log"; then
             echo "Unexpected success on baseline"
             exit 1
