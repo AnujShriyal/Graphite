@@ -4959,6 +4959,11 @@ impl DocumentMessageHandler {
 		};
 		let parent = pivot_layer.parent(self.metadata()).unwrap_or(LayerNodeIdentifier::ROOT_PARENT);
 
+		// MoveSelectedLayersTo has a single destination, so only reorder siblings.
+		if selected_nodes.selected_layers(self.metadata()).any(|layer| layer.parent(self.metadata()).unwrap_or(LayerNodeIdentifier::ROOT_PARENT) != parent) {
+			return;
+		}
+
 		let sibling_layer_paths: Vec<_> = parent.children(self.metadata()).collect();
 		let Some(pivot_index) = sibling_layer_paths.iter().position(|path| *path == pivot_layer) else {
 			return;
@@ -5700,6 +5705,32 @@ mod document_message_handler_tests {
 
 		let frontend_messages = editor.editor.handle_message(Message::Wake);
 		assert!(!frontend_messages.contains(&FrontendMessage::UpdateRenderStatus { status: RenderStatus::Error }));
+	}
+
+	#[tokio::test]
+	async fn reordering_layers_across_groups_preserves_parents() {
+		let mut editor = EditorTestUtils::create();
+		editor.new_document().await;
+		editor.handle_message(DocumentMessage::CreateEmptyFolder).await;
+		editor.handle_message(DocumentMessage::CreateEmptyFolder).await;
+		let folder = editor.active_document().metadata().all_layers().next().unwrap();
+		let sibling = editor.active_document().metadata().all_layers().nth(1).unwrap();
+
+		editor.drag_tool(ToolType::Rectangle, 0., 0., 100., 100., ModifierKeys::empty()).await;
+		let rect = editor.active_document().metadata().all_layers().next().unwrap();
+		editor.handle_message(NodeGraphMessage::SelectedNodesSet { nodes: vec![rect.to_node()] }).await;
+		editor.handle_message(DocumentMessage::MoveSelectedLayersTo { parent: folder, insert_index: 0 }).await;
+
+		let original_order = editor.active_document().metadata().all_layers().collect::<Vec<_>>();
+		assert_eq!(rect.parent(editor.active_document().metadata()), Some(folder));
+		for command in [DocumentMessage::SelectedLayersRaise, DocumentMessage::SelectedLayersLower] {
+			editor.handle_message(NodeGraphMessage::SelectedNodesSet { nodes: vec![rect.to_node(), sibling.to_node()] }).await;
+			editor.handle_message(command).await;
+			let metadata = editor.active_document().metadata();
+			assert_eq!(rect.parent(metadata), Some(folder));
+			assert_eq!(sibling.parent(metadata), Some(LayerNodeIdentifier::ROOT_PARENT));
+			assert_eq!(metadata.all_layers().collect::<Vec<_>>(), original_order);
+		}
 	}
 
 	#[tokio::test]
