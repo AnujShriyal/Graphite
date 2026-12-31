@@ -1,0 +1,47 @@
+name: Verify Graphite 5322
+on:
+  push:
+    branches: [ci/verify-5322]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      CARGO_PROFILE_TEST_DEBUG: "0"
+      CARGO_INCREMENTAL: "0"
+      CARGO_TERM_COLOR: never
+      TEST_NAME: reordering_layers_across_groups_preserves_parents
+      HANDLER: editor/src/messages/portfolio/document/document_message_handler.rs
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - name: Prepare stable Rust and software Vulkan
+        run: |
+          rustup update stable --no-self-update
+          rustup default stable
+          sudo apt-get update -qq
+          sudo apt-get install -y mesa-vulkan-drivers
+          echo "VK_DRIVER_FILES=$(dpkg -L mesa-vulkan-drivers | grep '/icd\.d/lvp_icd.*\.json$')" >> "$GITHUB_ENV"
+      - name: Confirm the original handler fails the regression test
+        shell: bash
+        run: |
+          sed -i '/\/\/ MoveSelectedLayersTo has a single destination/,+4d' "$HANDLER"
+          git diff -- "$HANDLER"
+          if cargo test --locked -p graphite-editor --lib "$TEST_NAME" 2>&1 | tee "$RUNNER_TEMP/before.log"; then
+            echo "Unexpected success on baseline"
+            exit 1
+          fi
+          grep -F "$TEST_NAME ... FAILED" "$RUNNER_TEMP/before.log"
+          grep -F 'assertion `left == right` failed' "$RUNNER_TEMP/before.log"
+      - name: Verify the fixed handler
+        if: always() && !cancelled()
+        shell: bash
+        run: |
+          git restore -- "$HANDLER"
+          cargo test --locked -p graphite-editor --lib "$TEST_NAME" | tee "$RUNNER_TEMP/after.log"
+          grep -F "$TEST_NAME ... ok" "$RUNNER_TEMP/after.log"
+      - name: Run all editor library tests
+        run: cargo test --locked -p graphite-editor --lib
